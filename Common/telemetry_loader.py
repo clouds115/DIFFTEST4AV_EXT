@@ -338,3 +338,64 @@ def match_video_to_chunk_segments(
     )
     with open(cache_path, "rb") as f:
         return pickle.load(f)
+
+
+def fetch_remote_video_frame(
+    video_filename: str,
+    frame_id: int,
+    steering_cache_dir: str = "./3_Process/cache",
+    telemetry_cache_dir: str = "./3_Process/cache_telemetry",
+    frame_cache_dir: str = "./3_Process/cache_frames",
+) -> np.ndarray:
+    """
+    Streams the matched `video.hevc` for `video_filename` from HuggingFace Chunk_X.zip,
+    extracts the frame corresponding to 15-FPS `frame_id`, resizes to (1928, 1208) to match
+    Process_OpenPilot_2k19.sh, and caches the lossless PNG in `frame_cache_dir`.
+    """
+    import tempfile
+    import cv2
+
+    os.makedirs(frame_cache_dir, exist_ok=True)
+    cached_png = os.path.join(frame_cache_dir, f"{video_filename}_raw_frame{frame_id:04d}.png")
+    if os.path.exists(cached_png):
+        return cv2.imread(cached_png)
+
+    tel = match_video_to_chunk_segments(
+        video_filename,
+        steering_cache_dir=steering_cache_dir,
+        telemetry_cache_dir=telemetry_cache_dir,
+    )
+    chunk_id = tel["chunk_id"]
+    seg_prefix = tel["segment_prefix"]
+    raw_num_frames = tel["raw_num_frames"]
+    num_15fps_frames = len(tel["frame_speeds"])
+
+    raw_idx = int(round(frame_id * (raw_num_frames - 1) / max(1, num_15fps_frames - 1)))
+    url = CHUNK_URL_TEMPLATE.format(chunk_id)
+
+    with RemoteZip(url, initial_buffer_size=2 * 1024 * 1024) as zf:
+        hevc_bytes = zf.read(seg_prefix + "video.hevc")
+
+    with tempfile.NamedTemporaryFile(suffix=".hevc", delete=False) as tf:
+        tf.write(hevc_bytes)
+        temp_hevc = tf.name
+
+    try:
+        cap = cv2.VideoCapture(temp_hevc)
+        frame = None
+        for _ in range(raw_idx + 1):
+            ret, f = cap.read()
+            if not ret:
+                break
+            frame = f
+        cap.release()
+    finally:
+        if os.path.exists(temp_hevc):
+            os.remove(temp_hevc)
+
+    if frame is None:
+        return np.zeros((1208, 1928, 3), dtype=np.uint8)
+
+    frame_resized = cv2.resize(frame, (1928, 1208), interpolation=cv2.INTER_LINEAR)
+    cv2.imwrite(cached_png, frame_resized)
+    return frame_resized
