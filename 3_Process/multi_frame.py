@@ -22,12 +22,12 @@ from OutlierDetection import OutlierDetection, ENDINGS, print_and_write
 def find_maximal_failure(od, sut, sev, conf):
     return od.find_maximal_system_failure(sut, sev, conf/100)
 
-def handle_video(video_filename, dataset_directory, dataset, severities, confidences, cache_only, threaded=True):
+def handle_video(video_filename, dataset_directory, dataset, severities, confidences, cache_only, threaded=True, mode='angle'):
     dl = DataLoader(filename=video_filename, data_path=dataset_directory, bypass_checks=cache_only)
     if not cache_only:
         dl.validate_h5_files()
     dl.load_data(terminal_print=False, refresh_cache=False)
-    readings = dl.readings
+    readings = dl.get_readings_by_mode(mode=mode)
     if cache_only:
         versions = ['2022_04', '2022_07', '2022_11', '2023_03', '2023_06']
     else:
@@ -70,21 +70,35 @@ def main():
                         type=str,
                         help="The location of the dataset")
     parser.add_argument('--severities',
-                    type=float,
-                    # default=[10, 20, 45, 90, 180],
-                    default=[10, 20, 30, 40, 50],
-                    nargs='+',
-                    help="The severities to check for")
+                        type=float,
+                        # default=[10, 20, 45, 90, 180],
+                        default=None,
+                        nargs='+',
+                        help="The severities to check for")
     parser.add_argument('--confidences',
-                    type=float,
-                    default=[50, 75, 90, 95, 99],
-                    nargs='+',
-                    help="The confidences to check for as a percent")
+                        type=float,
+                        default=[50, 75, 90, 95, 99],
+                        nargs='+',
+                        help="The confidences to check for as a percent")
     parser.add_argument("--cache_only",
                         action='store_true',
                         help="If set, bypass searching for videos")
+    parser.add_argument("--mode",
+                        type=str,
+                        choices=['angle', 'horizon', 'window'],
+                        default='angle',
+                        help="Severity calculation mode: 'angle' (deg), 'horizon' (m), or 'window' (m).")
     args = parser.parse_args()
-    severities = args.severities
+    if args.severities is not None:
+        severities = args.severities
+    else:
+        severities = [10, 20, 30, 40, 50] if args.mode == 'angle' else [0.1, 0.25, 0.5, 0.75, 1.0]
+    mode_suffix = '' if args.mode == 'angle' else f'_{args.mode}'
+    unit_sym = r'^\circ' if args.mode == 'angle' else r'\text{m}'
+    csv_dir = f'./phase1_results/3_multi_frame_tables/csv/{args.mode}'
+    latex_dir = './phase1_results/3_multi_frame_tables/latex'
+    os.makedirs(csv_dir, exist_ok=True)
+    os.makedirs(latex_dir, exist_ok=True)
     confidences = args.confidences
     dataframes = {}
     datasets = args.dataset
@@ -114,7 +128,7 @@ def main():
         with Pool() as p:
             jobs = {}
             for video_filename in video_filenames:
-                jobs[video_filename] = p.apply_async(handle_video, (video_filename, args.dataset_directory, dataset, severities, confidences, args.cache_only, False))
+                jobs[video_filename] = p.apply_async(handle_video, (video_filename, args.dataset_directory, dataset, severities, confidences, args.cache_only, False, args.mode))
             for video_filename in tqdm(video_filenames, desc="Processing Video", leave=False, position=0,
                                    total=len(video_filenames)):
                 res = jobs[video_filename].get()
@@ -123,17 +137,17 @@ def main():
                 else:
                     for key, val in maximal.items():
                         maximal[key] = max(res[key], val)
-        data_dict = {f'${sev}^\circ$': [maximal[(sev, conf)] for conf in confidences] for sev in severities}
+        data_dict = {f'${sev}{unit_sym}$': [maximal[(sev, conf)] for conf in confidences] for sev in severities}
         data = pd.DataFrame.from_dict(data_dict, columns=[f'{conf}%' for conf in confidences], orient='index')
         dataframes[dataset] = data
-        data.to_csv(f'{dataset}.csv')
+        data.to_csv(f'{csv_dir}/{dataset}{mode_suffix}.csv')
     for dataset, data in dataframes.items():
         print(dataset)
         print(data.to_latex())
     print('concat', datasets)
     data = pd.concat([dataframes[x] for x in datasets], axis=1)
-    data.to_csv('all.csv')
-    with open(f'./gen_figures/table6.txt', 'w') as f:
+    data.to_csv(f'{csv_dir}/all{mode_suffix}.csv')
+    with open(f'{latex_dir}/table6_{args.mode}.txt', 'w') as f:
         print_and_write(data.to_latex(), f)
 
 if __name__ == "__main__":
