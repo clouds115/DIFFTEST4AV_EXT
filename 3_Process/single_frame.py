@@ -66,67 +66,6 @@ def single_frame_failures_hist(od, sut: Union[str, int, None], clip=None, confli
     # plt.show()
 
 
-# def single_frame_failures_venn(od, sut: Union[str, int, None], clip=None, confline=None, severityline=None):
-#     # plt.figure(figsize=(10, 10))
-#     plt.figure()
-#     if type(sut) is str:
-#         sut = od.versions.index(sut)
-#     if sut is None:
-#         prob = np.copy(od.outlier_probs)
-#         gap_arr = np.copy(od.gap_arr)
-#         finite = np.where(np.isfinite(gap_arr) & np.isfinite(prob))
-#         prob = prob[finite]
-#         gap_arr = gap_arr[finite]
-#     else:
-#         sut_failures = np.where(od.potential_outliers[sut])
-#         prob = od.outlier_probs[sut_failures]
-#         gap_arr = od.gap_arr[sut_failures]
-#     if clip is not None:
-#         gap_arr = np.clip(gap_arr, 0, clip)
-#     prob = 100 * prob
-#     conf_match = set(np.where(prob >= confline)[0])
-#     sev_match = set(np.where(gap_arr >= severityline)[0])
-#     total = len(conf_match.union(sev_match))
-#     venns = venn2([conf_match, sev_match],
-#                    set_labels=(f'Confidence $\geq{confline}$%', f'Severity $\geq{severityline}^\circ$'),
-#                    set_colors=(conf_color, severity_color)
-#                    , subset_label_formatter=lambda x: f"{x}\n({(x/total):0.2%})"
-#                    )
-#     plt.tight_layout()
-#     for ending in ENDINGS:
-#         plt.savefig(f'{od.label}_venn.{ending}')
-
-# def single_frame_failures_venn_max(od, sut: Union[str, int, None], clip=None, confline=None, severityline=None):
-#     # plt.figure(figsize=(10, 10))
-#     plt.figure()
-#     if type(sut) is str:
-#         sut = od.versions.index(sut)
-#     if sut is None:
-#         prob = np.copy(od.outlier_probs)
-#         gap_arr = np.copy(od.gap_arr)
-#         finite = np.where(np.isfinite(gap_arr) & np.isfinite(prob))
-#         prob = prob[finite]
-#         gap_arr = gap_arr[finite]
-#     else:
-#         sut_failures = np.where(od.potential_outliers[sut])
-#         prob = od.outlier_probs[sut_failures]
-#         gap_arr = od.gap_arr[sut_failures]
-#     if clip is not None:
-#         gap_arr = np.clip(gap_arr, 0, clip)
-#     prob = 100 * prob
-#     conf_match = set(np.where(prob < confline)[0])
-#     sev_match = set(np.where(gap_arr >= severityline)[0])
-#     total = len(conf_match.union(sev_match))
-#     venns = venn2([conf_match, sev_match],
-#                    set_labels=(f'Confidence $\leq{confline}$%', f'Severity $\geq{severityline}^\circ$'),
-#                    set_colors=(conf_color, severity_color)
-#                    , subset_label_formatter=lambda x: f"{x}\n({(x/total):0.2%})"
-#                    )
-#     plt.tight_layout()
-#     for ending in ENDINGS:
-#         plt.savefig(f'{od.label}_venn_{severityline}_{confline}_max.{ending}')
-    
-
 def main():
     parser = argparse.ArgumentParser(description="Used to identify which scenarios pass and which fail")
     parser.add_argument('--dataset',
@@ -152,7 +91,8 @@ def main():
     clip_val = 90 if args.mode == 'angle' else 2.0
     sev_lines = [10, 20, 30, 40, 50] if args.mode == 'angle' else [0.1, 0.25, 0.5, 0.75, 1.0]
     all_merged = []
-    os.makedirs('./figures', exist_ok=True)
+    out_dir = f'./phase1_results/2_single_frame_heatmaps/{args.mode}'
+    os.makedirs(out_dir, exist_ok=True)
     for dataset in args.dataset:
         DATASET_DIRECTORY = f"{args.dataset_directory}/{dataset}"
         # Get all video files
@@ -189,19 +129,13 @@ def main():
         all_merged.extend(all_data)
         all_data = np.concatenate(all_data, axis=1)
         print(dataset)
-        od = OutlierDetection(all_data, versions, f'./gen_figures/{dataset}{mode_suffix}')
+        od = OutlierDetection(all_data, versions, f'{out_dir}/{dataset}{mode_suffix}')
         single_frame_failures_hist(od, 4, clip=clip_val, confline=90, severityline=sev_lines, vmax=None, unit_label=unit_label)
         single_frame_failures_hist(od, 4, clip=clip_val, confline=90, severityline=sev_lines, vmax=2750, unit_label=unit_label)
-        # single_frame_failures_venn(od, 4, confline=99, severityline=20)
-        # for conf in [10, 20, 50, 75, 90, 99]:
-        #     single_frame_failures_venn_max(od, 4, clip=90, confline=conf, severityline=20)
     all_merged = np.concatenate(all_merged, axis=1)
-    od = OutlierDetection(all_merged, versions, f'./gen_figures/all{mode_suffix}')
+    od = OutlierDetection(all_merged, versions, f'{out_dir}/all{mode_suffix}')
     single_frame_failures_hist(od, 4, clip=clip_val, confline=90, severityline=sev_lines, vmax=2750, unit_label=unit_label)
-    # single_frame_failures_venn(od, 4, confline=99, severityline=20)
-    # for conf in [10, 20, 50, 75, 90, 99]:
-    #     single_frame_failures_venn_max(od, 4, clip=90, confline=conf, severityline=20)
-        
+
 
 if __name__ == "__main__":
     main()

@@ -9,9 +9,14 @@ Developed by Claudio Vincenzo Catalano Leiva.
 import io
 import os
 import pickle
+import struct
+import time
 import threading
+import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
+import requests
 from remotezip import RemoteZip
 from tqdm import tqdm
 
@@ -134,6 +139,22 @@ def get_chunk_id_for_video(video_idx: int) -> int:
     raise ValueError(f"video_idx {video_idx} out of range (0..2034)")
 
 
+def _decode_npy_from_zip_buffer(buf: bytes, range_start: int, info: zipfile.ZipInfo) -> np.ndarray:
+    """
+    Decodes a single ZipInfo member from a raw HTTP Range byte buffer covering
+    [range_start, range_end] without needing a separate HTTP request per file.
+    """
+    pos = info.header_offset - range_start
+    fn_len, ex_len = struct.unpack("<HH", buf[pos + 26 : pos + 30])
+    data_start = pos + 30 + fn_len + ex_len
+    raw = buf[data_start : data_start + info.compress_size]
+    if info.compress_type == zipfile.ZIP_DEFLATED:
+        payload = zlib.decompress(raw, -15)
+    else:
+        payload = raw
+    return np.load(io.BytesIO(payload))
+
+
 def cache_entire_chunk(
     chunk_id: int,
     steering_cache_dir: str = "./3_Process/cache",
@@ -143,7 +164,7 @@ def cache_entire_chunk(
 ) -> None:
     """
     Downloads all ~200 segments in `Chunk_{chunk_id}.zip` ONCE into memory using
-    parallel HTTP Range requests, then matches and caches `video_XXXX_15_telemetry.pkl`
+    coalesced HTTP Range requests, then matches and caches `video_XXXX_15_telemetry.pkl`
     for every video in that chunk.
     """
     os.makedirs(telemetry_cache_dir, exist_ok=True)
@@ -163,34 +184,73 @@ def cache_entire_chunk(
     url = CHUNK_URL_TEMPLATE.format(chunk_id)
     print(f"Downloading telemetry for Chunk_{chunk_id}.zip ({len(missing_indices)} videos to cache)...")
 
-    with RemoteZip(url) as zip_file:
+    telemetry_keys = [
+        "global_pose/frame_times",
+        "processed_log/CAN/speed/t",
+        "processed_log/CAN/speed/value",
+        "processed_log/CAN/steering_angle/t",
+        "processed_log/CAN/steering_angle/value",
+    ]
+
+    with RemoteZip(url, initial_buffer_size=2 * 1024 * 1024) as zip_file:
         segments = list_segments_in_chunk(zip_file)
+        seg_infos = {
+            seg: {k: zip_file.getinfo(seg + k) for k in telemetry_keys}
+            for seg in segments
+        }
 
     thread_local = threading.local()
 
     def fetch_one_segment(seg_prefix: str) -> dict:
-        if not hasattr(thread_local, "zf"):
-            thread_local.zf = RemoteZip(url)
-        zf = thread_local.zf
-        frame_times = read_npy_from_zip(zf, seg_prefix + "global_pose/frame_times")
-        speed_t = read_npy_from_zip(zf, seg_prefix + "processed_log/CAN/speed/t")
-        speed_val = read_npy_from_zip(
-            zf, seg_prefix + "processed_log/CAN/speed/value"
-        ).flatten()
-        steer_t = read_npy_from_zip(
-            zf, seg_prefix + "processed_log/CAN/steering_angle/t"
-        )
-        steer_val = read_npy_from_zip(
-            zf, seg_prefix + "processed_log/CAN/steering_angle/value"
-        ).flatten()
+        infos_by_key = seg_infos[seg_prefix]
+        sorted_items = sorted(infos_by_key.items(), key=lambda kv: kv[1].header_offset)
+
+        # Group adjacent ZIP entries (within 512 KB) into a single HTTP Range request
+        groups = []
+        for k, info in sorted_items:
+            lo = info.header_offset
+            hi = info.header_offset + info.compress_size + 256
+            if groups and lo - groups[-1]["hi"] < 512 * 1024:
+                groups[-1]["hi"] = max(groups[-1]["hi"], hi)
+                groups[-1]["items"].append((k, info))
+            else:
+                groups.append({"lo": lo, "hi": hi, "items": [(k, info)]})
+
+        arrays = {}
+        for grp in groups:
+            lo, hi = grp["lo"], grp["hi"]
+            for attempt in range(6):
+                try:
+                    if not hasattr(thread_local, "session"):
+                        thread_local.session = requests.Session()
+                    resp = thread_local.session.get(
+                        url, headers={"Range": f"bytes={lo}-{hi}"}, timeout=30
+                    )
+                    if resp.status_code == 429:
+                        wait_s = 30 * (attempt + 1)
+                        time.sleep(wait_s)
+                        continue
+                    resp.raise_for_status()
+                    buf = resp.content
+                    for k, info in grp["items"]:
+                        arrays[k] = _decode_npy_from_zip_buffer(buf, lo, info)
+                    break
+                except Exception as e:
+                    if hasattr(thread_local, "session"):
+                        delattr(thread_local, "session")
+                    if attempt == 5:
+                        raise e
+                    time.sleep(2.0 * (attempt + 1))
+
+        frame_times = arrays["global_pose/frame_times"]
         return {
             "segment_prefix": seg_prefix,
             "frame_times": frame_times,
             "expected_15fps_frames": int(round(len(frame_times) * 0.75)) + 1,
-            "speed_t": speed_t,
-            "speed_val": speed_val,
-            "steer_t": steer_t,
-            "steer_val": steer_val,
+            "speed_t": arrays["processed_log/CAN/speed/t"],
+            "speed_val": arrays["processed_log/CAN/speed/value"].flatten(),
+            "steer_t": arrays["processed_log/CAN/steering_angle/t"],
+            "steer_val": arrays["processed_log/CAN/steering_angle/value"].flatten(),
         }
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -214,14 +274,17 @@ def cache_entire_chunk(
         op_centered = op_slice - np.nanmean(op_slice)
         best_mae = float("inf")
         best_tel = None
-        for raw_seg in raw_segments:
-            if abs(raw_seg["expected_15fps_frames"] - num_frames) > 2:
-                continue
+
+        candidates = [
+            s for s in raw_segments if abs(s["expected_15fps_frames"] - num_frames) <= 5
+        ] or raw_segments
+
+        for raw_seg in candidates:
             tel = interpolate_raw_telemetry(raw_seg, target_num_frames=num_frames)
             human_slice = tel["frame_human_steers"][30:-10]
             human_centered = human_slice - np.nanmean(human_slice)
             mae = float(np.nanmean(np.abs(op_centered - human_centered)))
-            if mae < best_mae:
+            if mae < best_mae or best_tel is None:
                 best_mae = mae
                 best_tel = tel
         best_tel["video_filename"] = video_filename
@@ -230,6 +293,25 @@ def cache_entire_chunk(
         cache_path = os.path.join(telemetry_cache_dir, f"{video_filename}_telemetry.pkl")
         with open(cache_path, "wb") as f:
             pickle.dump(best_tel, f)
+
+
+def cache_all_chunks(
+    steering_cache_dir: str = "./3_Process/cache",
+    telemetry_cache_dir: str = "./3_Process/cache_telemetry",
+    force_refresh: bool = False,
+    max_workers: int = 8,
+) -> None:
+    """
+    Ensures all 10 comma2k19 chunks (all 2,035 videos) are matched and cached locally.
+    """
+    for chunk_id in CHUNK_ORDER:
+        cache_entire_chunk(
+            chunk_id,
+            steering_cache_dir=steering_cache_dir,
+            telemetry_cache_dir=telemetry_cache_dir,
+            force_refresh=force_refresh,
+            max_workers=max_workers,
+        )
 
 
 def match_video_to_chunk_segments(

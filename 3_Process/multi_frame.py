@@ -95,6 +95,10 @@ def main():
         severities = [10, 20, 30, 40, 50] if args.mode == 'angle' else [0.1, 0.25, 0.5, 0.75, 1.0]
     mode_suffix = '' if args.mode == 'angle' else f'_{args.mode}'
     unit_sym = r'^\circ' if args.mode == 'angle' else r'\text{m}'
+    csv_dir = f'./phase1_results/3_multi_frame_tables/csv/{args.mode}'
+    latex_dir = './phase1_results/3_multi_frame_tables/latex'
+    os.makedirs(csv_dir, exist_ok=True)
+    os.makedirs(latex_dir, exist_ok=True)
     confidences = args.confidences
     dataframes = {}
     datasets = args.dataset
@@ -136,14 +140,14 @@ def main():
         data_dict = {f'${sev}{unit_sym}$': [maximal[(sev, conf)] for conf in confidences] for sev in severities}
         data = pd.DataFrame.from_dict(data_dict, columns=[f'{conf}%' for conf in confidences], orient='index')
         dataframes[dataset] = data
-        data.to_csv(f'{dataset}{mode_suffix}.csv')
+        data.to_csv(f'{csv_dir}/{dataset}{mode_suffix}.csv')
     for dataset, data in dataframes.items():
         print(dataset)
         print(data.to_latex())
     print('concat', datasets)
     data = pd.concat([dataframes[x] for x in datasets], axis=1)
-    data.to_csv(f'all{mode_suffix}.csv')
-    with open(f'./gen_figures/table6{mode_suffix}.txt', 'w') as f:
+    data.to_csv(f'{csv_dir}/all{mode_suffix}.csv')
+    with open(f'{latex_dir}/table6_{args.mode}.txt', 'w') as f:
         print_and_write(data.to_latex(), f)
 
 if __name__ == "__main__":
