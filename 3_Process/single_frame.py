@@ -21,7 +21,7 @@ conf_color = 'red'
 severity_color = 'green'
 
 
-def single_frame_failures_hist(od, sut: Union[str, int, None], clip=None, confline=None, severityline=None, vmax=None):
+def single_frame_failures_hist(od, sut: Union[str, int, None], clip=None, confline=None, severityline=None, vmax=None, unit_label='degrees'):
     if type(sut) is str:
         sut = od.versions.index(sut)
     if sut is None:
@@ -54,7 +54,7 @@ def single_frame_failures_hist(od, sut: Union[str, int, None], clip=None, confli
             plt.hlines(sevline, 0, 100, colors=severity_color, linestyles='-.',
                         label=f'Severity' if index == 0 else '_')
                        # label=f'{sevline}$^\circ$ Severity')
-    plt.ylabel('Severity (degrees)')
+    plt.ylabel(f'Severity ({unit_label})')
     sut_label = od.versions[sut] if sut is not None else 'any'
     plt.xlabel(f'Confidence (%)')
     # plt.tight_layout()
@@ -141,7 +141,16 @@ def main():
     parser.add_argument("--cache_only",
                         action='store_true',
                         help="If set, bypass searching for videos")
+    parser.add_argument("--mode",
+                        type=str,
+                        choices=['angle', 'horizon', 'window'],
+                        default='angle',
+                        help="Severity calculation mode: 'angle' (deg), 'horizon' (m), or 'window' (m).")
     args = parser.parse_args()
+    mode_suffix = '' if args.mode == 'angle' else f'_{args.mode}'
+    unit_label = 'degrees' if args.mode == 'angle' else 'meters'
+    clip_val = 90 if args.mode == 'angle' else 2.0
+    sev_lines = [10, 20, 30, 40, 50] if args.mode == 'angle' else [0.1, 0.25, 0.5, 0.75, 1.0]
     all_merged = []
     os.makedirs('./figures', exist_ok=True)
     for dataset in args.dataset:
@@ -175,20 +184,20 @@ def main():
             dl.load_data(terminal_print=False, refresh_cache=False)
             if len(versions) == 0:
                 versions.extend(dl.versions)
-            readings = dl.readings
+            readings = dl.get_readings_by_mode(mode=args.mode)
             all_data.append(readings)
         all_merged.extend(all_data)
         all_data = np.concatenate(all_data, axis=1)
         print(dataset)
-        od = OutlierDetection(all_data, versions, f'./gen_figures/{dataset}')
-        single_frame_failures_hist(od, 4, clip=90, confline=90, severityline=[10, 20, 30, 40, 50], vmax=None)
-        single_frame_failures_hist(od, 4, clip=90, confline=90, severityline=[10, 20, 30, 40, 50], vmax=2750)
+        od = OutlierDetection(all_data, versions, f'./gen_figures/{dataset}{mode_suffix}')
+        single_frame_failures_hist(od, 4, clip=clip_val, confline=90, severityline=sev_lines, vmax=None, unit_label=unit_label)
+        single_frame_failures_hist(od, 4, clip=clip_val, confline=90, severityline=sev_lines, vmax=2750, unit_label=unit_label)
         # single_frame_failures_venn(od, 4, confline=99, severityline=20)
         # for conf in [10, 20, 50, 75, 90, 99]:
         #     single_frame_failures_venn_max(od, 4, clip=90, confline=conf, severityline=20)
     all_merged = np.concatenate(all_merged, axis=1)
-    od = OutlierDetection(all_merged, versions, f'./gen_figures/all')
-    single_frame_failures_hist(od, 4, clip=90, confline=90, severityline=[10, 20, 30, 40, 50], vmax=2750)
+    od = OutlierDetection(all_merged, versions, f'./gen_figures/all{mode_suffix}')
+    single_frame_failures_hist(od, 4, clip=clip_val, confline=90, severityline=sev_lines, vmax=2750, unit_label=unit_label)
     # single_frame_failures_venn(od, 4, confline=99, severityline=20)
     # for conf in [10, 20, 50, 75, 90, 99]:
     #     single_frame_failures_venn_max(od, 4, clip=90, confline=conf, severityline=20)
