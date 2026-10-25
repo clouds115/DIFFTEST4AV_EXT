@@ -7,11 +7,13 @@ Developed by Claudio Vincenzo Catalano Leiva.
 """
 
 import io
+import os
+import pickle
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from remotezip import RemoteZip
 from tqdm import tqdm
-import os
-import pickle
 
 # Our template to download the 10 raw comma2k19 data chunks from HuggingFace
 CHUNK_URL_TEMPLATE = (
@@ -31,6 +33,7 @@ def read_npy_from_zip(zip_file: RemoteZip, internal_path: str) -> np.ndarray:
     raw_bytes = zip_file.read(internal_path)
     return np.load(io.BytesIO(raw_bytes))
 
+
 def list_segments_in_chunk(zip_file: RemoteZip):
     """
     We will find all 1-minute driving segments inside an open RemoteZip archive.
@@ -46,6 +49,7 @@ def list_segments_in_chunk(zip_file: RemoteZip):
         if path.endswith("video.hevc")
     ]
     return segments
+
 
 def interpolate_raw_telemetry(raw_seg: dict, target_num_frames: int = 901) -> dict:
     """
@@ -73,6 +77,7 @@ def interpolate_raw_telemetry(raw_seg: dict, target_num_frames: int = 901) -> di
         "dt": dt,
     }
 
+
 def extract_segment_telemetry(
     zip_file: RemoteZip, segment_prefix: str, target_num_frames: int = 901
 ) -> dict:
@@ -93,32 +98,17 @@ def extract_segment_telemetry(
         zip_file, segment_prefix + "processed_log/CAN/steering_angle/value"
     ).flatten()
 
-    raw_num_frames = len(frame_times)
-    # Expected 15 FPS frame count after ffmpeg `setpts=1.25*PTS -r 15`
-    expected_15fps_frames = int(round(raw_num_frames * 0.75)) + 1
-
-    # We create the target timestamps for matching the video frames
-    if target_num_frames == len(frame_times):
-        eval_times = frame_times
-    else:
-        eval_times = np.linspace(frame_times[0], frame_times[-1], target_num_frames)
-
-    # We will linearly interpolate CAN speed onto each video's frame's timestamp
-    frame_speeds = np.interp(eval_times, speed_t, speed_val)
-    frame_human_steers = np.interp(eval_times, steer_t, steer_val)
-
-    # We compute the time step dt between consecutive frames (Approx 1/15 = 0.0667s for 901 frames)
-    dt = float(np.median(np.diff(eval_times)))
-
-    return {
+    raw_seg = {
         "segment_prefix": segment_prefix,
-        "raw_num_frames": raw_num_frames,
-        "expected_15fps_frames": expected_15fps_frames,
-        "frame_times": eval_times,
-        "frame_speeds": frame_speeds,             # (target_num_frames,) in m/s
-        "frame_human_steers": frame_human_steers, # (target_num_frames,) in degrees
-        "dt": dt,
+        "frame_times": frame_times,
+        "expected_15fps_frames": int(round(len(frame_times) * 0.75)) + 1,
+        "speed_t": speed_t,
+        "speed_val": speed_val,
+        "steer_t": steer_t,
+        "steer_val": steer_val,
     }
+    return interpolate_raw_telemetry(raw_seg, target_num_frames=target_num_frames)
+
 
 def get_chunk_video_range(chunk_id: int) -> tuple[int, int]:
     """
@@ -132,6 +122,7 @@ def get_chunk_video_range(chunk_id: int) -> tuple[int, int]:
         start_idx += count
     raise ValueError(f"Unknown chunk_id: {chunk_id}")
 
+
 def get_chunk_id_for_video(video_idx: int) -> int:
     """
     Returns which chunk_id (1..10) owns `video_idx` (0..2034).
@@ -142,19 +133,22 @@ def get_chunk_id_for_video(video_idx: int) -> int:
             return cid
     raise ValueError(f"video_idx {video_idx} out of range (0..2034)")
 
+
 def cache_entire_chunk(
     chunk_id: int,
     steering_cache_dir: str = "./3_Process/cache",
     telemetry_cache_dir: str = "./3_Process/cache_telemetry",
     force_refresh: bool = False,
+    max_workers: int = 8,
 ) -> None:
     """
-    Downloads all ~200 segments in `Chunk_{chunk_id}.zip` ONCE into memory, then
-    matches and caches `video_XXXX_15_telemetry.pkl` for every video in that chunk.
+    Downloads all ~200 segments in `Chunk_{chunk_id}.zip` ONCE into memory using
+    parallel HTTP Range requests, then matches and caches `video_XXXX_15_telemetry.pkl`
+    for every video in that chunk.
     """
     os.makedirs(telemetry_cache_dir, exist_ok=True)
     start_idx, end_idx = get_chunk_video_range(chunk_id)
-    # Check which videos in this chunk still need caching
+
     missing_indices = [
         v_idx
         for v_idx in range(start_idx, end_idx)
@@ -165,32 +159,49 @@ def cache_entire_chunk(
     ]
     if not missing_indices:
         return
+
     url = CHUNK_URL_TEMPLATE.format(chunk_id)
     print(f"Downloading telemetry for Chunk_{chunk_id}.zip ({len(missing_indices)} videos to cache)...")
-    raw_segments = []
+
     with RemoteZip(url) as zip_file:
         segments = list_segments_in_chunk(zip_file)
-        for seg_prefix in tqdm(segments, desc=f"Fetching Chunk {chunk_id}"):
-            frame_times = read_npy_from_zip(zip_file, seg_prefix + "global_pose/frame_times")
-            speed_t = read_npy_from_zip(zip_file, seg_prefix + "processed_log/CAN/speed/t")
-            speed_val = read_npy_from_zip(
-                zip_file, seg_prefix + "processed_log/CAN/speed/value"
-            ).flatten()
-            steer_t = read_npy_from_zip(
-                zip_file, seg_prefix + "processed_log/CAN/steering_angle/t"
+
+    thread_local = threading.local()
+
+    def fetch_one_segment(seg_prefix: str) -> dict:
+        if not hasattr(thread_local, "zf"):
+            thread_local.zf = RemoteZip(url)
+        zf = thread_local.zf
+        frame_times = read_npy_from_zip(zf, seg_prefix + "global_pose/frame_times")
+        speed_t = read_npy_from_zip(zf, seg_prefix + "processed_log/CAN/speed/t")
+        speed_val = read_npy_from_zip(
+            zf, seg_prefix + "processed_log/CAN/speed/value"
+        ).flatten()
+        steer_t = read_npy_from_zip(
+            zf, seg_prefix + "processed_log/CAN/steering_angle/t"
+        )
+        steer_val = read_npy_from_zip(
+            zf, seg_prefix + "processed_log/CAN/steering_angle/value"
+        ).flatten()
+        return {
+            "segment_prefix": seg_prefix,
+            "frame_times": frame_times,
+            "expected_15fps_frames": int(round(len(frame_times) * 0.75)) + 1,
+            "speed_t": speed_t,
+            "speed_val": speed_val,
+            "steer_t": steer_t,
+            "steer_val": steer_val,
+        }
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        raw_segments = list(
+            tqdm(
+                executor.map(fetch_one_segment, segments),
+                total=len(segments),
+                desc=f"Fetching Chunk {chunk_id}",
             )
-            steer_val = read_npy_from_zip(
-                zip_file, seg_prefix + "processed_log/CAN/steering_angle/value"
-            ).flatten()
-            raw_segments.append({
-                "segment_prefix": seg_prefix,
-                "frame_times": frame_times,
-                "expected_15fps_frames": int(round(len(frame_times) * 0.75)) + 1,
-                "speed_t": speed_t,
-                "speed_val": speed_val,
-                "steer_t": steer_t,
-                "steer_val": steer_val,
-            })
+        )
+
     # Match all missing videos in this chunk in memory
     for v_idx in tqdm(missing_indices, desc=f"Matching Chunk {chunk_id} videos"):
         video_filename = f"video_{v_idx:04d}_15"
@@ -219,6 +230,7 @@ def cache_entire_chunk(
         cache_path = os.path.join(telemetry_cache_dir, f"{video_filename}_telemetry.pkl")
         with open(cache_path, "wb") as f:
             pickle.dump(best_tel, f)
+
 
 def match_video_to_chunk_segments(
     video_filename: str,
