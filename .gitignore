@@ -10,3 +10,6 @@ __pycache__/
 # Local telemetry cache
 3_Process/cache_telemetry/
 cache_telemetry/
+
+3_Process/cache_frames/
+cache_frames/
