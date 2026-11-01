@@ -11,11 +11,16 @@ from tqdm import tqdm
 
 from visualization_functions import show_steering
 from constants import OPENPILOT_CONTROL_RATE
-from telemetry_loader import match_video_to_chunk_segments
+from telemetry_loader import match_video_to_chunk_segments, fetch_remote_video_frame
 from trajectory import (
     DEFAULT_SPEED_MPS,
     compute_horizon_lateral_displacement,
     rollout_window_trajectories
+)
+from frame_warper import (
+    compute_relative_pose_divergence,
+    rollout_human_reference_trajectory,
+    warp_camera_frame,
 )
 
 import numpy as np
@@ -64,6 +69,9 @@ class DataLoader:
         self.readings_horizon = None
         self.readings_window = None
         self.window_trajectories = None
+        self.human_trajectories = None
+        self.pose_divergence_consensus = None
+        self.pose_divergence_human = None
         
         # Determine the filepath
         self._determine_video_filename_path()
@@ -225,6 +233,8 @@ class DataLoader:
           - self.readings_horizon: Mode 1 single-frame lookahead lateral displacement (m)
           - self.window_trajectories: Mode 2 full (x, y, yaw) trajectories over `window_frames`
           - self.readings_window: Mode 2 cumulative lateral drift `final_y` (m)
+          - self.pose_divergence_consensus: Phase 2 (delta_x, delta_y, delta_yaw) vs consensus median
+          - self.pose_divergence_human: Phase 2 (delta_x, delta_y, delta_yaw) vs human CAN steering
         """
         if self.readings is None:
             self.load_data(terminal_print=False)
@@ -260,6 +270,24 @@ class DataLoader:
         )
         self.readings_window = self.window_trajectories["final_y"]
 
+        # Phase 2: Compute relative pose divergence for closed-loop camera frame warping
+        self.pose_divergence_consensus = compute_relative_pose_divergence(
+            self.window_trajectories, reference_trajectories=None
+        )
+        if "frame_human_steers" in self.telemetry:
+            self.human_trajectories = rollout_human_reference_trajectory(
+                self.telemetry["frame_human_steers"],
+                speeds,
+                dt=dt,
+                window_frames=window_frames,
+            )
+            self.pose_divergence_human = compute_relative_pose_divergence(
+                self.window_trajectories, reference_trajectories=self.human_trajectories
+            )
+        else:
+            self.human_trajectories = None
+            self.pose_divergence_human = self.pose_divergence_consensus
+
     def get_readings_by_mode(
         self,
         mode: str = "angle",
@@ -284,6 +312,61 @@ class DataLoader:
             return self.readings_window
         else:
             raise ValueError(f"Unknown mode '{mode}'. Choose from: 'angle', 'horizon', 'window'.")
+
+    def get_warped_frame(
+        self,
+        start_frame: int,
+        lookahead_k: int,
+        system_idx: int = 4,
+        reference: str = "consensus",
+        raw_target_frame: np.ndarray = None,
+    ) -> tuple[np.ndarray, dict]:
+        """
+        Synthesizes the closed-loop camera frame at `target_frame = start_frame + lookahead_k`
+        for `system_idx` using the physical trajectory divergence accumulated between
+        `start_frame` and `start_frame + lookahead_k`.
+
+        Returns
+        -------
+        tuple[np.ndarray, dict]
+            (warped_image, metadata_dict)
+        """
+        if self.window_trajectories is None or self.pose_divergence_consensus is None:
+            self.load_trajectory_data()
+
+        target_frame = min(start_frame + lookahead_k, self.readings.shape[1] - 1)
+        if raw_target_frame is None:
+            raw_target_frame = fetch_remote_video_frame(
+                self.filename,
+                target_frame,
+                steering_cache_dir=self.cache_dir,
+                telemetry_cache_dir=os.path.join(os.path.dirname(self.cache_dir), "cache_telemetry"),
+                frame_cache_dir=os.path.join(os.path.dirname(self.cache_dir), "cache_frames"),
+            )
+
+        div_dict = (
+            self.pose_divergence_human
+            if reference == "human" and self.pose_divergence_human is not None
+            else self.pose_divergence_consensus
+        )
+        delta_x = float(div_dict["delta_x"][system_idx, start_frame, lookahead_k])
+        delta_y = float(div_dict["delta_y"][system_idx, start_frame, lookahead_k])
+        delta_yaw = float(div_dict["delta_yaw"][system_idx, start_frame, lookahead_k])
+
+        warped = warp_camera_frame(raw_target_frame, delta_y_m=delta_y, delta_yaw_rad=delta_yaw)
+        meta = {
+            "start_frame": start_frame,
+            "target_frame": target_frame,
+            "lookahead_k": lookahead_k,
+            "system_idx": system_idx,
+            "reference": reference,
+            "delta_x_m": delta_x,
+            "delta_y_m": delta_y,
+            "delta_yaw_rad": delta_yaw,
+            "delta_yaw_deg": float(np.degrees(delta_yaw)),
+            "speed_mps": float(self.telemetry["frame_speeds"][target_frame]),
+        }
+        return warped, meta
 
     def save_frames(self, frames, save_directory=".", steering: Dict[int, List[float]] = None, labels=None):
         if len(frames) == 0:

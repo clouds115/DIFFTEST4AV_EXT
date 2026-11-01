@@ -399,3 +399,79 @@ def fetch_remote_video_frame(
     frame_resized = cv2.resize(frame, (1928, 1208), interpolation=cv2.INTER_LINEAR)
     cv2.imwrite(cached_png, frame_resized)
     return frame_resized
+
+
+
+def fetch_remote_video_frames(
+    video_filename: str,
+    frame_ids: list[int],
+    steering_cache_dir: str = "./3_Process/cache",
+    telemetry_cache_dir: str = "./3_Process/cache_telemetry",
+    frame_cache_dir: str = "./3_Process/cache_frames",
+) -> dict[int, np.ndarray]:
+    """
+    Streams `video.hevc` once and extracts multiple 15-FPS `frame_ids` in a single pass.
+    """
+    import tempfile
+    import cv2
+
+    os.makedirs(frame_cache_dir, exist_ok=True)
+    result = {}
+    missing_ids = []
+    for fid in frame_ids:
+        cached_png = os.path.join(frame_cache_dir, f"{video_filename}_raw_frame{fid:04d}.png")
+        if os.path.exists(cached_png):
+            result[fid] = cv2.imread(cached_png)
+        else:
+            missing_ids.append(fid)
+
+    if not missing_ids:
+        return result
+
+    tel = match_video_to_chunk_segments(
+        video_filename,
+        steering_cache_dir=steering_cache_dir,
+        telemetry_cache_dir=telemetry_cache_dir,
+    )
+    chunk_id = tel["chunk_id"]
+    seg_prefix = tel["segment_prefix"]
+    raw_num_frames = tel["raw_num_frames"]
+    num_15fps_frames = len(tel["frame_speeds"])
+
+    raw_to_fids = {}
+    for fid in missing_ids:
+        r_idx = int(round(fid * (raw_num_frames - 1) / max(1, num_15fps_frames - 1)))
+        raw_to_fids.setdefault(r_idx, []).append(fid)
+
+    max_raw_idx = max(raw_to_fids.keys())
+    url = CHUNK_URL_TEMPLATE.format(chunk_id)
+
+    with RemoteZip(url, initial_buffer_size=2 * 1024 * 1024) as zf:
+        hevc_bytes = zf.read(seg_prefix + "video.hevc")
+
+    with tempfile.NamedTemporaryFile(suffix=".hevc", delete=False) as tf:
+        tf.write(hevc_bytes)
+        temp_hevc = tf.name
+
+    try:
+        cap = cv2.VideoCapture(temp_hevc)
+        for cur_raw in range(max_raw_idx + 1):
+            ret, f = cap.read()
+            if not ret:
+                break
+            if cur_raw in raw_to_fids:
+                resized = cv2.resize(f, (1928, 1208), interpolation=cv2.INTER_LINEAR)
+                for fid in raw_to_fids[cur_raw]:
+                    cached_png = os.path.join(frame_cache_dir, f"{video_filename}_raw_frame{fid:04d}.png")
+                    cv2.imwrite(cached_png, resized)
+                    result[fid] = resized
+        cap.release()
+    finally:
+        if os.path.exists(temp_hevc):
+            os.remove(temp_hevc)
+
+    for fid in missing_ids:
+        if fid not in result:
+            result[fid] = np.zeros((1208, 1928, 3), dtype=np.uint8)
+
+    return result
