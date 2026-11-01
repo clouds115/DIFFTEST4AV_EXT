@@ -11,12 +11,6 @@ from tqdm import tqdm
 
 from visualization_functions import show_steering
 from constants import OPENPILOT_CONTROL_RATE
-from telemetry_loader import match_video_to_chunk_segments
-from trajectory import (
-    DEFAULT_SPEED_MPS,
-    compute_horizon_lateral_displacement,
-    rollout_window_trajectories
-)
 
 import numpy as np
 
@@ -33,8 +27,8 @@ class DataLoader:
         self.filename = filename
         self.data_path = data_path
 
-        # Define the cache directory (works whether called from 3_Process/ or repo root)
-        self.cache_dir = "./cache" if os.path.exists("./cache/video_0000_15.pkl") or not os.path.exists("./3_Process/cache") else "./3_Process/cache"
+        # Define the cache directory
+        self.cache_dir = "./cache"
 
         self.frame_cache = {}
 
@@ -59,11 +53,6 @@ class DataLoader:
 
         # Holds the actual steering data
         self.readings = None
-
-        self.telemetry = None
-        self.readings_horizon = None
-        self.readings_window = None
-        self.window_trajectories = None
         
         # Determine the filepath
         self._determine_video_filename_path()
@@ -213,77 +202,6 @@ class DataLoader:
         # Save loaded data to cache
         with open(cache_filepath, 'wb') as f:
             pickle.dump(self.readings, f)
-
-    def load_trajectory_data(
-        self,
-        horizon_sec: float = 1.0,
-        window_frames: int = 15,
-        telemetry_cache_dir: str = None,
-    ):
-        """
-        Loads per-frame vehicle speed telemetry and computes:
-          - self.readings_horizon: Mode 1 single-frame lookahead lateral displacement (m)
-          - self.window_trajectories: Mode 2 full (x, y, yaw) trajectories over `window_frames`
-          - self.readings_window: Mode 2 cumulative lateral drift `final_y` (m)
-        """
-        if self.readings is None:
-            self.load_data(terminal_print=False)
-
-        num_frames = self.readings.shape[1]
-
-        if telemetry_cache_dir is None:
-            telemetry_cache_dir = os.path.join(os.path.dirname(self.cache_dir), "cache_telemetry")
-
-        # Using real CAN speeds for comma2k19 video with a fallback to 50 kph otherwise
-        if os.path.basename(self.filename).startswith("video_"):
-            self.telemetry = match_video_to_chunk_segments(
-                self.filename,
-                steering_cache_dir=self.cache_dir,
-                telemetry_cache_dir=telemetry_cache_dir,
-            )
-            speeds = self.telemetry["frame_speeds"]
-            dt = self.telemetry["dt"]
-        else:
-            speeds = np.full(num_frames, DEFAULT_SPEED_MPS, dtype=np.float64)
-            dt = 1.0 / 15.0
-            self.telemetry = {
-                "video_filename": self.filename,
-                "frame_speeds": speeds,
-                "dt": dt,
-            }
-
-        self.readings_horizon = compute_horizon_lateral_displacement(
-            self.readings, speeds, horizon_sec=horizon_sec
-        )
-        self.window_trajectories = rollout_window_trajectories(
-            self.readings, speeds, dt=dt, window_frames=window_frames
-        )
-        self.readings_window = self.window_trajectories["final_y"]
-
-    def get_readings_by_mode(
-        self,
-        mode: str = "angle",
-        horizon_sec: float = 1.0,
-        window_frames: int = 15,
-    ) -> np.ndarray:
-        """
-        Returns the (num_systems, num_frames) array for OutlierDetection according to `mode`:
-          - 'angle':   Original steering wheel angle in degrees
-          - 'horizon': Mode 1 single-frame lookahead lateral displacement in meters
-          - 'window':  Mode 2 multi-frame rolling window lateral drift in meters
-        """
-        if self.readings is None:
-            self.load_data(terminal_print=False)
-        if mode == "angle":
-            return self.readings
-        if self.readings_horizon is None or self.readings_window is None:
-            self.load_trajectory_data(horizon_sec=horizon_sec, window_frames=window_frames)
-        if mode == "horizon":
-            return self.readings_horizon
-        elif mode == "window":
-            return self.readings_window
-        else:
-            raise ValueError(f"Unknown mode '{mode}'. Choose from: 'angle', 'horizon', 'window'.")
 
     def save_frames(self, frames, save_directory=".", steering: Dict[int, List[float]] = None, labels=None):
         if len(frames) == 0:
