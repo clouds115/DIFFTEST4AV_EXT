@@ -188,7 +188,7 @@ def main():
                 ol_annot,
                 cons_annot,
                 sut_annot,
-                header_title=f"{case['title']}  —  Step +{k} Frames (+{k/15.0:.2f}s)",
+                header_title=f"{case['title']}  -  Step +{k} Frames (+{k/15.0:.2f}s)",
             )
             progression_rows.append(row_panel)
             if k == 15:

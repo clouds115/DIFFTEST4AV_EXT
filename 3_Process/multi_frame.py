@@ -1,3 +1,8 @@
+"""
+Extended for the DIFFTEST4AV extension prototype deliverable for the LESS Lab at UVA in 2026
+Extended by Claudio Vincenzo Catalano Leiva.
+"""
+
 import argparse
 import glob
 from multiprocessing import Pool

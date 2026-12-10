@@ -3,6 +3,9 @@ CL_DIFFTEST4AV Phase 1 (Option 2): Trajectory Visualization & Presentation Panel
 Generates 3D road-projected trajectory overlays, Bird's-Eye View (BEV) insets, and
 side-by-side comparison panels (Original Steering Arrows vs. Phase 1 Physical Trajectories)
 on real comma2k19 camera frames.
+
+Developed for the DIFFTEST4AV extension prototype deliverable for the LESS Lab at UVA in 2026
+Developed by Claudio Vincenzo Catalano Leiva.
 """
 
 import os

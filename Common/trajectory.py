@@ -26,9 +26,9 @@ def compute_horizon_lateral_displacement(
     steer_ratio: float = DEFAULT_STEER_RATIO,
 ) -> np.ndarray:
     """
-    Mode 1: Single-Frame lookahead horizon, where we will compute the lateral displacement
-    y (in meters) after `horizon_sec` seconds if each system holds its steering angle and current
-    speed constant.
+    Mode 1: Single-frame lookahead horizon. Computes the lateral displacement
+    y (in meters) after `horizon_sec` seconds if each system holds its steering angle
+    and current speed constant.
 
     Args:
         readings_deg: 2D array of shape (num_systems, num_frames) in degrees
@@ -42,9 +42,8 @@ def compute_horizon_lateral_displacement(
     # This will broadcast frame_speeds to (1, num_frames) so it multiplies cleanly with (num_systems, num_frames)
     v = np.asarray(frame_speeds)[np.newaxis, :]
 
-    # We also get the curvature kappa which is tan(delta) / L
+    # Curvature kappa = tan(delta) / L and arc length s = v * tau_H
     kappa = np.tan(delta) / wheelbase
-    # We get the arc length s = v * tau_H
     s = v * horizon_sec
 
     # Exact circular arc lateral displacement, with Taylor fallback for straight driving (|kappa| <= 1e-6)
@@ -83,10 +82,10 @@ def rollout_window_trajectories(
     yaw_trajectory = np.zeros((num_systems, num_frames, window_frames + 1), dtype = np.float64)
 
     for step in range(window_frames):
-        # We will shift index by `step` clamping at the last frame so the array shapes stay
+        # Shift index by `step`, clamping at the last frame to preserve array shapes
         index = np.minimum(np.arange(num_frames) + step, num_frames - 1)
-        v_step = v[index][np.newaxis, :] # So shape will be (1, num_frames)
-        delta_step = delta[:, index] # So shape will be (num_systems, num_frames)
+        v_step = v[index][np.newaxis, :]       # (1, num_frames)
+        delta_step = delta[:, index]           # (num_systems, num_frames)
 
         curvature_x = x_trajectory[:, :, step]
         curvature_y = y_trajectory[:, :, step]

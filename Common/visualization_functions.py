@@ -1,3 +1,8 @@
+"""
+Extended for the DIFFTEST4AV extension prototype deliverable for the LESS Lab at UVA in 2026
+Extended by Claudio Vincenzo Catalano Leiva.
+"""
+
 import cv2
 import math
 import numpy as np
@@ -317,8 +322,8 @@ def create_comparison_panel(
 ) -> np.ndarray:
     """
     Creates a side-by-side comparison image:
-      - Left:  Original DIFFTEST4AV (`show_steering` — straight 2D angle arrows, speed-agnostic)
-      - Right: Phase 1 CL_DIFFTEST4AV (`show_trajectories` — 3D road-projected bicycle trajectories + BEV)
+      - Left:  Original DIFFTEST4AV (`show_steering` - straight 2D angle arrows, speed-agnostic)
+      - Right: Phase 1 CL_DIFFTEST4AV (`show_trajectories` - 3D road-projected bicycle trajectories + BEV)
     """
     left_img = show_steering(
         raw_frame.copy(), steering_angles, colors, labels=labels, CLIPPING_DEGREE=90, frame_id=frame_id
@@ -358,8 +363,8 @@ def create_comparison_panel(
     panel[banner_h:, w + 12 :] = right_img
 
     font = cv2.FONT_HERSHEY_SIMPLEX
-    left_title = f"Original DIFFTEST4AV (Steering Angle Only)  —  {video_name} (Frame {frame_id})"
-    right_title = f"Phase 1 CL_DIFFTEST4AV (Speed-Weighted Bicycle Trajectory)  —  v = {speed_mps*3.6:.1f} km/h"
+    left_title = f"Original DIFFTEST4AV (Steering Angle Only)  -  {video_name} (Frame {frame_id})"
+    right_title = f"Phase 1 CL_DIFFTEST4AV (Speed-Weighted Bicycle Trajectory)  -  v = {speed_mps*3.6:.1f} km/h"
     cv2.putText(panel, left_title, (45, 50), font, 1.1, (255, 255, 255), 2, cv2.LINE_AA)
     cv2.putText(panel, right_title, (w + 55, 50), font, 1.1, (140, 255, 190), 2, cv2.LINE_AA)
 

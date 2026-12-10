@@ -20,7 +20,7 @@ import requests
 from remotezip import RemoteZip
 from tqdm import tqdm
 
-# Our template to download the 10 raw comma2k19 data chunks from HuggingFace
+# Template URL to download the 10 raw comma2k19 data chunks from HuggingFace
 CHUNK_URL_TEMPLATE = (
     "https://huggingface.co/datasets/commaai/comma2k19/resolve/main/raw_data/Chunk_{}.zip"
 )
@@ -32,8 +32,8 @@ CHUNK_COUNTS = [210, 194, 205, 188, 202, 211, 201, 206, 210, 208]
 
 def read_npy_from_zip(zip_file: RemoteZip, internal_path: str) -> np.ndarray:
     """
-    We will fetch only the byte range of 'internal path' from the remote ZIP archive
-    and then load it as a NumPy array in memory without saving it to disk
+    Fetches only the byte range of `internal_path` from the remote ZIP archive
+    and loads it as a NumPy array in memory without writing to disk.
     """
     raw_bytes = zip_file.read(internal_path)
     return np.load(io.BytesIO(raw_bytes))
@@ -41,10 +41,10 @@ def read_npy_from_zip(zip_file: RemoteZip, internal_path: str) -> np.ndarray:
 
 def list_segments_in_chunk(zip_file: RemoteZip):
     """
-    We will find all 1-minute driving segments inside an open RemoteZip archive.
-    Every segment will contain a 'video.hevc' file, e.g.:
+    Finds all 1-minute driving segments inside an open RemoteZip archive.
+    Every segment contains a 'video.hevc' file, e.g.:
         'Chunk_1/b0c9d2329ad1606b|2018-07-27--06-03-57/3/video.hevc'
-    With this, we will return a list of segment folder prefixes, e.g.:
+    Returns a list of segment folder prefixes, e.g.:
         ['Chunk_1/b0c9d2329ad1606b|2018-07-27--06-03-57/3/', 'Chunk_2/...']
     """
     all_files = zip_file.namelist()
@@ -87,17 +87,18 @@ def extract_segment_telemetry(
     zip_file: RemoteZip, segment_prefix: str, target_num_frames: int = 901
 ) -> dict:
     """
-    We will extract and time-align the vehicle speed (m/s) and timestamps for a single segment then interpolate it to match our 'target_num_frames' (901 for 15 FPS mp4, or 1200 for 20 FPS hevc).
+    Extracts and time-aligns vehicle speed (m/s) and timestamps for a single segment,
+    interpolating to `target_num_frames` (901 for 15 FPS mp4, or 1200 for 20 FPS hevc).
     """
     frame_times = read_npy_from_zip(zip_file, segment_prefix + "global_pose/frame_times")
     speed_t = read_npy_from_zip(zip_file, segment_prefix + "processed_log/CAN/speed/t")
 
-    # Since speed_val has a shape of (N, 1), we will flatten it to a 1D array of shape (N,)
+    # Flatten (N, 1) speed array to 1D (N,)
     speed_val = read_npy_from_zip(
         zip_file, segment_prefix + "processed_log/CAN/speed/value"
     ).flatten()
 
-    # We will also read the human ground-truth steering wheel angle (in degrees) from CAN bus
+    # Read human ground-truth steering wheel angle (degrees) from CAN bus
     steer_t = read_npy_from_zip(zip_file, segment_prefix + "processed_log/CAN/steering_angle/t")
     steer_val = read_npy_from_zip(
         zip_file, segment_prefix + "processed_log/CAN/steering_angle/value"

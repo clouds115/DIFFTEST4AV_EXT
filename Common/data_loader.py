@@ -1,3 +1,8 @@
+"""
+Extended for the DIFFTEST4AV extension prototype deliverable for the LESS Lab at UVA in 2026
+Extended by Claudio Vincenzo Catalano Leiva.
+"""
+
 import os
 import cv2
 import math

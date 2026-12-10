@@ -1,3 +1,8 @@
+"""
+Extended for the DIFFTEST4AV extension prototype deliverable for the LESS Lab at UVA in 2026
+Extended by Claudio Vincenzo Catalano Leiva.
+"""
+
 import argparse
 import glob
 import matplotlib.pyplot as plt
@@ -43,7 +48,8 @@ def single_frame_failures_hist(od, sut: Union[str, int, None], clip=None, confli
     print(extent)
     plt.figure()
     heatmap[heatmap == 0] = np.nan  # mask out values that are exactly 0
-    im = plt.imshow(heatmap.T, extent=extent, origin='lower', vmax=vmax)
+    aspect_ratio = (90.0 / clip) if clip is not None else 'auto'
+    im = plt.imshow(heatmap.T, extent=extent, origin='lower', vmax=vmax, aspect=aspect_ratio)
     plt.colorbar(im)
     if confline is not None:
         # plt.vlines(xedges[0] + (xedges[-1]-xedges[0]) * confline / clip, yedges[0], yedges[-1], label=f'{confline}% Confident')

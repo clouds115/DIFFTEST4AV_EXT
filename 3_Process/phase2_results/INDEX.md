@@ -1,4 +1,4 @@
-# CL_DIFFTEST4AV — Phase 2 Generated Results Index
+# CL_DIFFTEST4AV - Phase 2 Generated Results Index
 
 **Phase 2: Closed-Loop Camera Frame Warping (Inverse Perspective Mapping & Pose Divergence)**  
 **Author:** Claudio Vincenzo Catalano Leiva (UVA LESS Lab Prototype Deliverable, 2026)
@@ -34,9 +34,9 @@ while anchoring the ego vehicle's hood/dashboard at the bottom of the frame ($v'
 
 ---
 
-## 2. Key Scientific Discovery: Disambiguating SUT Regression vs. Majority Failure
+## 2. Disambiguating SUT Regression vs. Majority Failure
 
-In pure differential testing (`DIFFTEST4AV`), when 1 new version (`2023_06`) disagrees with 4 older versions (`2022_04`–`2023_03`), majority voting always flags the 1 new version as a "system failure"—even if the new version actually **fixed** a perception bug that caused the 4 older versions to fail!
+In pure differential testing (`DIFFTEST4AV`), when 1 new version (`2023_06`) disagrees with 4 older versions (`2022_04`-`2023_03`), majority voting always flags the 1 new version as a "system failure", even if the new version actually **fixed** a perception bug that caused the 4 older versions to fail.
 
 By warping the future camera frames $I_{t+k}$ along each system's trajectory relative to the human-driven recording, **Phase 2 visually and quantitatively distinguishes true SUT regressions from majority failures:**
 
@@ -45,7 +45,7 @@ By warping the future camera frames $I_{t+k}$ along each system's trajectory rel
 | **1. `video_0284_15`**<br>(Daytime Urban Street) | `190 -> 205` | $34.7\text{ km/h}$ | $\Delta y = -0.017\text{ m}$<br>$\Delta \psi = -0.17^\circ$<br>*(Stays centered in lane)* | **$\Delta y = +0.698\text{ m}$**<br>**$\Delta \psi = +10.76^\circ$**<br>*(Veers left into adjacent lane)* | **True SUT Regression:** `2023_06` drives across the white dashed line toward the red car in the left lane, while `AV1`–`AV4` match the human driver. |
 | **2. `video_0320_15`**<br>(Nighttime Highway Curve) | `404 -> 419` | $82.4\text{ km/h}$ | **$\Delta y = -2.356\text{ m}$**<br>**$\Delta \psi = -13.60^\circ$**<br>*(Drifts off right side of lane!)* | $\Delta y = -0.268\text{ m}$<br>$\Delta \psi = -4.10^\circ$<br>*(Follows human around curve!)* | **Majority Failure / SUT Improvement:** On a dark left-hand highway curve where the human steered $+20.6^\circ \to +24.4^\circ$, the 4 older versions missed the curve and drifted $2.36\text{ m}$ right across the lane divider, whereas `2023_06` successfully took the curve! |
 | **3. `video_0284_15`**<br>(Stopped at Red Light) | `267 -> 282` | $0.0\text{ km/h}$ | $\Delta y = 0.000\text{ m}$<br>$\Delta \psi = 0.00^\circ$ | $\Delta y = 0.000\text{ m}$<br>$\Delta \psi = 0.00^\circ$ | **Stationary False Positive Eliminated:** Zero speed produces zero closed-loop camera warp across all 15 frames. |
-| **4. `video_0869_15`**<br>(Highway Micro-Jitter) | `222 -> 237` | $93.3\text{ km/h}$ | $\Delta y = -0.025\text{ m}$<br>$\Delta \psi = -0.14^\circ$ | $\Delta y = -0.012\text{ m}$<br>$\Delta \psi = +0.02^\circ$ | **Micro-Jitter Stability:** 1-frame steering jitter produces negligible ($1.2\text{ cm}$) closed-loop camera shift; ego center remains rock-steady. |
+| **4. `video_0869_15`**<br>(Highway Micro-Jitter) | `222 -> 237` | $93.3\text{ km/h}$ | $\Delta y = -0.025\text{ m}$<br>$\Delta \psi = -0.14^\circ$ | $\Delta y = -0.012\text{ m}$<br>$\Delta \psi = +0.02^\circ$ | **Micro-Jitter Stability:** 1-frame steering jitter produces negligible ($1.2\text{ cm}$) closed-loop camera shift; ego center remains stable. |
 
 ---
 
