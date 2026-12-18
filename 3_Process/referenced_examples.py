@@ -45,11 +45,6 @@ def main():
     parser.add_argument("--cache_only",
                         action='store_true',
                         help="If set, bypass searching for videos")
-    parser.add_argument("--mode",
-                        type = str,
-                        choices = ['angle', 'horizon', 'window'],
-                        default = 'angle',
-                        help = "Severity calculation mode: 'angle' (deg), 'horizon' (m), or 'window' (m)")
     args = parser.parse_args()
     versions = []
     if args.cache_only:
@@ -87,18 +82,15 @@ def main():
                 versions.extend(dl.versions)
             needed_frames = needed_frames_dict[video_filename]
             outer_save_dir = f'{args.dataset_directory}/referenced_examples/sut4/{dataset}/cache/{video_filename}/'
-            readings = dl.get_readings_by_mode(mode = args.mode)
-            od = OutlierDetection(readings, versions)
+            od = OutlierDetection(dl.readings, versions)
             dl.save_frames(needed_frames, outer_save_dir,
                            steering={frame: dl.readings[:, frame] for frame in needed_frames},
                            labels=['AV1', 'AV2', 'AV3', 'AV4', 'SUT'])
-            mode_suffix = '' if args.mode == 'angle' else f'_{args.mode}'
-            val_precision = 2 if args.mode == 'angle' else 4
             for frame in needed_frames:
-                with open(f'{outer_save_dir}/output_{frame}{mode_suffix}.txt', 'w') as f:
+                with open(f'{outer_save_dir}/output_{frame}.txt', 'w') as f:
                     start_index = frame
                     end_index = frame + 1
-                    np.set_printoptions(precision=val_precision, suppress=True)
+                    np.set_printoptions(precision=2, suppress=True)
                     print_and_write('readings', f)
                     print_and_write(od.readings[:, start_index - 2:end_index + 2], f)
                     print_and_write('potential_outliers', f)
