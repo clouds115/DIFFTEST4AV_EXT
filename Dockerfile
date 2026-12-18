@@ -10,7 +10,7 @@ COPY ./conda_details_docker.txt /difftest/conda_details_docker.txt
 WORKDIR /difftest
 
 # Create difftest environment
-RUN conda create --name difftest --file conda_details_docker.txt python-3.8.19
+RUN conda create --name difftest --file conda_details_docker.txt
 
 # Activate the 'difftest' environment and install requirements
 RUN echo "conda activate difftest" >> ~/.bashrc
