@@ -1,3 +1,9 @@
+# Fork of DIFFTEST4AV for Prototype of Project Improvements
+
+## This is a form of the work performed by the original authors of the DIFFTEST4AV research paper, performed with the goal of extending the functionality of the original system and resolving a set of issues found within it.
+
+Most of the work shown in this forked repository (except the extensions) does not belong to me and I do not take any credit for it. Only files with my name should be taken into consideration as files where work has been performed by myself on.
+
 # A Differential Testing Framework to Identify Critical AV Failures Leveraging Arbitrary Inputs
 ![framework diagram](images/framework.png)
 ![example failure](images/011_Chicago_Billionaires_Millionaires_Lake_Shore_Mansions_The_North_Shore_15_frame3465.png)
